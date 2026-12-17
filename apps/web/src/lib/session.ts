@@ -51,19 +51,49 @@ export function writeSession(user: Session | null) {
 
 type SignInResult = { ok: true; user: Session } | { ok: false; error: string; adminUrl?: string };
 
-export async function signIn(username: string, password: string): Promise<SignInResult> {
-  try {
-    const res = await fetch("/api/auth/login", {
-      method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ username, password, app: "web" }),
-    });
-    const json = (await res.json().catch(() => ({}))) as Partial<LoginResult> & { error?: string; adminUrl?: string };
-    if (!res.ok || !json.token || !json.user) return { ok: false, error: json.error ?? "Sign-in failed. Please try again.", adminUrl: json.adminUrl };
-    write({ token: json.token, user: json.user });
-    return { ok: true, user: json.user };
-  } catch {
-    return { ok: false, error: "Can’t reach the DASH server. Check your connection and try again." };
+/** How long sign-in keeps trying while the API wakes up (a sleeping free-plan host takes up to ~90 s). */
+const WAKE_MS = 120_000;
+const RETRY_MS = 3_000;
+
+/** Nudges a sleeping API awake while the user is still typing, so sign-in doesn't have to wait for it. */
+export function wakeServer() {
+  void fetch("/api/health", { cache: "no-store" }).catch(() => undefined);
+}
+
+/**
+ * Signs in. While the API is still starting (the proxy answers 5xx without a message from the API,
+ * the API says `starting`, or the request fails outright) it keeps retrying for up to two minutes,
+ * calling `onWaiting` so the screen can say the server is waking up.
+ */
+export async function signIn(username: string, password: string, onWaiting?: () => void): Promise<SignInResult> {
+  const deadline = Date.now() + WAKE_MS;
+  for (;;) {
+    if (typeof navigator !== "undefined" && !navigator.onLine) {
+      return { ok: false, error: "You’re offline. Connect to the internet and try again." };
+    }
+    let res: Response | null = null;
+    let json: Partial<LoginResult> & { error?: string; adminUrl?: string; starting?: boolean } = {};
+    try {
+      res = await fetch("/api/auth/login", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ username, password, app: "web" }),
+      });
+      json = (await res.json().catch(() => ({}))) as typeof json;
+    } catch {
+      res = null;
+    }
+    const waking = !res || json.starting || (res.status >= 500 && !json.error);
+    if (res && !waking) {
+      if (!res.ok || !json.token || !json.user) return { ok: false, error: json.error ?? "Sign-in failed. Please try again.", adminUrl: json.adminUrl };
+      write({ token: json.token, user: json.user });
+      return { ok: true, user: json.user };
+    }
+    if (Date.now() + RETRY_MS >= deadline) {
+      return { ok: false, error: "Can’t reach the DASH server. It may be down for maintenance; try again in a few minutes." };
+    }
+    onWaiting?.();
+    await new Promise((r) => setTimeout(r, RETRY_MS));
   }
 }
 

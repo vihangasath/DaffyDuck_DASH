@@ -3,7 +3,7 @@ import { useRouter } from "next/navigation";
 import { useEffect, useState } from "react";
 import { ArrowRight, Eye, EyeOff } from "lucide-react";
 import { Button, Field, PeopleMark, TextInput, Typed } from "@/components/cabinet";
-import { signIn, useAdmin } from "@/lib/session";
+import { signIn, useAdmin, wakeServer } from "@/lib/session";
 
 export default function PeopleLogin() {
   const router = useRouter();
@@ -13,16 +13,22 @@ export default function PeopleLogin() {
   const [show, setShow] = useState(false);
   const [error, setError] = useState("");
   const [busy, setBusy] = useState(false);
+  const [waking, setWaking] = useState(false);
 
   useEffect(() => {
     if (ready && user) router.replace("/");
   }, [ready, user, router]);
 
+  // A sleeping API (free hosting plan) wakes while the officer types, not after they press sign in.
+  useEffect(wakeServer, []);
+
   const submit = async () => {
     if (!username.trim() || !password) return setError("Enter your HR username and password.");
     setBusy(true);
-    const r = await signIn(username.trim(), password);
+    setError("");
+    const r = await signIn(username.trim(), password, () => setWaking(true));
     setBusy(false);
+    setWaking(false);
     if (!r.ok) return setError(r.error);
     router.replace("/");
   };
@@ -82,6 +88,11 @@ export default function PeopleLogin() {
                     </button>
                   </span>
                 </Field>
+                {waking && !error && (
+                  <p role="status" className="text-sm font-medium text-ink-2">
+                    The Waypoint server is waking up. This can take up to a minute; keep this page open.
+                  </p>
+                )}
                 {error && (
                   <p id="people-login-error" role="alert" className="text-sm font-medium text-stamp-left">
                     {error}
