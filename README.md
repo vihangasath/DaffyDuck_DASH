@@ -38,6 +38,8 @@ Every branch's manager, a Kandy loader and a Kandy driver also have logins; see 
 >
 > If you sign in while the API is still waking up, the sign-in screen says **"The DASH server is waking up"** and keeps trying by itself for up to two minutes, then signs you in. Keep the page open.
 >
+> If sign-in still says **"Can’t reach the DASH server"** after that, see [If the deployed site won’t sign you in](#if-the-deployed-site-wont-sign-you-in).
+>
 > Also remember that access is role-separated:
 > - **Waypoint People (HR)**: `admin` only (operational logins are rejected here).
 > - **DASH Operations**: `dispatcher`, `loader`, `driver`, `store` (`admin` is directed to Waypoint People).
@@ -105,12 +107,52 @@ npm install && npm run dev
 
 ### On Render
 
-[`render.yaml`](render.yaml) is a Render Blueprint: in the Render dashboard choose **New → Blueprint** and pick this repository. It creates Postgres 17, the API and both apps from `main`, built in Render's cloud.
+[`render.yaml`](render.yaml) is a Render Blueprint: in the Render dashboard choose **New → Blueprint** and pick this repository. It creates Postgres 17, the API and both apps from `main`, built in Render's cloud. Every push to `main` redeploys all three services.
 
-- **Seed:** the build has no `data/`, so it boots on the synthetic fixture.
-- **Free plan & cold starts:** services sleep after about 15 minutes idle. Opening a sign-in page wakes the API, and sign-in keeps retrying for up to two minutes, telling the user the server is waking up. The `/api` proxy waits up to 120 s (`experimental.proxyTimeout`), and the API opens its port at once and answers `503 starting` until the database is ready.
-- **Free database expires:** Render deletes a free Postgres database 30 days after it is created. The API then logs *"Could not reach Postgres at … a free Postgres database expires 30 days after it is created"* and exits, and sign-in reports it can't reach the server. Recreate the database (in the Blueprint, **Manual sync** recreates `daffyduck-dash-db` and relinks `DATABASE_URL`), or point `DATABASE_URL` at another Postgres server, then redeploy the API. It seeds the new database on first start.
-- **URLs:** the apps reach the API at `https://daffyduck-dash-api.onrender.com`, fixed at build time. If Render assigns different URLs (e.g. if names are already claimed on a new personal deployment), correct `API_URL` on `daffyduck-dash` and `daffyduck-people` and `ADMIN_URL` on `daffyduck-dash-api` in the dashboard, then redeploy them with a cleared build cache.
+| Resource | Type (free plan, Singapore) | URL | Health check | Built with |
+|---|---|---|---|---|
+| `daffyduck-dash` | Web service, Docker | https://daffyduck-dash.onrender.com | `/` | `SERVICE=web`, `API_URL=https://daffyduck-dash-api.onrender.com` |
+| `daffyduck-people` | Web service, Docker | https://daffyduck-people.onrender.com | `/` | `SERVICE=admin`, `API_URL=https://daffyduck-dash-api.onrender.com` |
+| `daffyduck-dash-api` | Web service, Docker | https://daffyduck-dash-api.onrender.com | `/api/health` | `SERVICE=api`, `PORT=4000`, `DATABASE_URL` from the database, `ADMIN_URL`, `SESSION_HOURS` |
+| `daffyduck-dash-db` | Postgres 17 | internal only | none | database `waypoint`, user `waypoint` |
+
+```mermaid
+flowchart LR
+  U["Browser or phone"] -->|HTTPS| EDGE["Render edge<br/>TLS, onrender.com"]
+  EDGE --> WEB["daffyduck-dash<br/>Next.js standalone server"]
+  EDGE --> ADM["daffyduck-people<br/>Next.js standalone server"]
+  WEB -->|"/api/* rewrite proxy<br/>waits up to 120 s"| PUB["https://daffyduck-dash-api.onrender.com"]
+  ADM -->|"/api/* rewrite proxy<br/>waits up to 120 s"| PUB
+  PUB --> API["daffyduck-dash-api<br/>Node 24 + Hono"]
+  API -->|"DATABASE_URL<br/>private network"| DB[("daffyduck-dash-db<br/>Postgres 17, free")]
+```
+
+- **Seed:** the build has no `data/`, so it boots on the synthetic fixture. The API migrates and seeds an empty database on its first start (master data, the demo day, staff and every demo login, password `waypoint`).
+- **Public URL between services:** free web services can't receive private-network traffic, so the two apps proxy `/api/*` to the API's public URL. `API_URL` is baked in at build time.
+- **Free plan and cold starts:** services sleep after about 15 minutes idle and take 50–90 seconds to wake. This is handled at every hop:
+  - opening a sign-in page sends `GET /api/health` so the API starts waking while the user types;
+  - the `/api` proxy waits up to 120 s for it (`experimental.proxyTimeout` in each app's `next.config.ts`; the Next.js default of 30 s is shorter than a cold start);
+  - the API opens its port at once and answers `503 {"starting": true}` until the database is ready;
+  - sign-in retries for up to two minutes and tells the user the server is waking up.
+- **Free database expires after 30 days:** Render deletes a free Postgres database 30 days after it is created. See [If the deployed site won’t sign you in](#if-the-deployed-site-wont-sign-you-in) to recreate it. The current database was created on 17 Dec 2026 and expires on **16 Jan 2027**. Upgrading `daffyduck-dash-db` to a paid plan stops this.
+- **Different URLs:** if Render assigns other `.onrender.com` names (for example on your own deployment, when these are taken), set `API_URL` on `daffyduck-dash` and `daffyduck-people` and `ADMIN_URL` on `daffyduck-dash-api` in the dashboard, then redeploy each with **Clear build cache & deploy**.
+
+#### If the deployed site won’t sign you in
+
+First check the API directly. It answers in a few seconds once awake, or after up to 90 seconds when it was asleep:
+
+```bash
+curl -i https://daffyduck-dash-api.onrender.com/api/health
+```
+
+| What you see | Cause | Fix |
+|---|---|---|
+| Sign-in says *"The DASH server is waking up"* | The services were asleep (free plan) | Wait; sign-in completes by itself within about a minute |
+| `503 {"starting": true}` from `/api/health` | The API is up but still connecting to, migrating or seeding the database | Wait a minute. The API retries the database for 2 minutes |
+| *"Can’t reach the DASH server"* after two minutes, the API shows **Failed service** in the dashboard, and its logs say `ENOTFOUND dpg-…` or *"Could not reach Postgres … expires 30 days after it is created"* | The free database was deleted | Dashboard → **Blueprints → DaffyDuck_DASH → Manual sync**. It lists *Create database daffyduck-dash-db* and *Update DATABASE_URL*; **Approve**. The API redeploys and reseeds in about 3 minutes, and every demo login works again with password `waypoint`. HR changes and the day's progress from the old database are gone |
+| `500` from `https://daffyduck-dash.onrender.com/api/…` but `/api/health` on the API is fine | The app was built with the wrong `API_URL` | Fix `API_URL` on that service, then **Clear build cache & deploy** |
+| *"That username and password don’t match a Waypoint account"* | Wrong credentials, or HR changed the password | Use the [seeded accounts](#accounts), or reset the password in Waypoint People |
+| *"HR accounts sign in to Waypoint People"* | `admin` used on the operations app | Sign in at https://daffyduck-people.onrender.com |
 
 ### Configuration
 
@@ -280,13 +322,69 @@ About 10 minutes, one browser tab per role. The loader and driver apps are built
 ## Architecture
 
 ```mermaid
-flowchart LR
-  WEB["apps/web · Next.js 16\nDispatcher · Loader · Driver · Store"] -- "/api (proxied)" --> API
-  ADM["apps/admin · Next.js 16\nWaypoint People (HR)"] -- "/api (proxied)" --> API
-  PHONE["Driver / loader phone\nIndexedDB outbox · cached run · photos"] <--> WEB
-  API["apps/api · Hono + Drizzle\nauth · roles · rules · audit · live events · live watch"] --> CORE["packages/core\nplanner · business rules · contract"]
-  API --> DB[("Postgres 17\n(PGlite in dev)")]
-  API -. "MODEL_URL (optional)" .-> MOD["apps/models · Python\nDatathon models"]
+flowchart TB
+  subgraph Devices["People and their devices"]
+    DSP["Dispatcher<br/>desktop browser"]
+    STO["Store manager<br/>any screen"]
+    PH["Loader and driver phones<br/>installable, offline-first"]
+    HR["HR officer<br/>desktop browser"]
+  end
+
+  subgraph Front["Front ends: Next.js 16, each on its own origin"]
+    WEB["apps/web · DASH operations<br/>dispatcher console · loader app · driver app · store screens"]
+    ADM["apps/admin · Waypoint People<br/>staff directory · renewals · logins · activity log"]
+  end
+
+  subgraph Phone["On the phone"]
+    SW["Service worker<br/>app shell offline"]
+    IDB[("IndexedDB<br/>outbox · cached run · photos<br/>connectivity log")]
+  end
+
+  subgraph Back["Back end"]
+    API["apps/api · Hono + Drizzle<br/>auth and sessions · role-scoped reads<br/>business rules · audit log · photos<br/>SSE live events · live watch every 30 s"]
+    CORE["packages/core<br/>planner · ops rules · live projection<br/>API contract"]
+    MOD["apps/models · Python, optional<br/>Datathon Task 1 and 2A models"]
+  end
+
+  DB[("Postgres 17<br/>35 tables · PGlite when run locally")]
+
+  DSP & STO & PH --> WEB
+  HR --> ADM
+  PH --- SW & IDB
+  WEB -- "/api/* proxied, same origin<br/>bearer token" --> API
+  ADM -- "/api/* proxied, same origin<br/>bearer token" --> API
+  API -- "server-sent events: change" --> WEB
+  API --> CORE
+  WEB -. "instant drag-and-drop checks" .-> CORE
+  API -- "one writer, one transaction per change" --> DB
+  API -. "MODEL_URL when set" .-> MOD
+```
+
+Signing in, including when the free-plan API is asleep:
+
+```mermaid
+sequenceDiagram
+  autonumber
+  participant B as Browser
+  participant W as apps/web (Next.js)
+  participant A as apps/api
+  participant D as Postgres
+  B->>W: open sign-in page
+  B->>W: GET /api/health (wakes the API)
+  W->>A: proxied
+  Note over A: asleep: Render starts it,<br/>the port opens at once
+  A-->>W: 503 starting (until the database is ready)
+  A->>D: connect, migrate, seed if empty
+  B->>W: POST /api/auth/login
+  W->>A: proxied (waits up to 120 s)
+  alt still starting
+    A-->>B: 503 starting
+    Note over B: "The DASH server is waking up",<br/>retry every 3 s for up to 2 min
+  else ready
+    A->>D: check password, create session, audit row
+    A-->>B: 200 token + user
+    Note over B: token kept per tab,<br/>straight to the role's home screen
+  end
 ```
 
 - **One writer.** Only the API touches the database. Both apps reach it through their own origin (`/api` is proxied), so there is no CORS and each app keeps its own sign-in.
@@ -294,6 +392,7 @@ flowchart LR
 - **Everything relational and audited.** 35 tables hold master data, people, accounts, orders, plans, loading, deliveries, receipts, photos, the driver sync log and the audit log. Each change is written in one transaction with an audit row.
 - **Role checks next to each rule.** Each role reads only its own slice: a loader their depot, a driver their vehicle, a store manager their branch. The acting user always comes from the session.
 - **Live.** Screens update over Server-Sent Events after every write.
+- **Starts safely.** The API opens its port before it connects to the database and answers `503 starting` until it is ready. It retries the database for 2 minutes, then exits with the reason, so the host restarts it and shows the failure. The deployment itself is described under [On Render](#on-render).
 
 The component diagram, the full ER diagram (data model) and the who-can-read-what table are in [`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md). Every endpoint is listed in [`docs/INTEGRATION.md`](docs/INTEGRATION.md).
 
