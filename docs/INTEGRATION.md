@@ -1,4 +1,4 @@
-# Integration contract: web apps ↔ API ↔ Datathon models
+# Integration contract: web apps ↔ API ↔ prediction service
 
 The operations app (`apps/web`) and Waypoint People, the HR panel (`apps/admin`), talk only to the API (`apps/api`), through a same-origin `/api/*` proxy. The API owns the Postgres database. The web app's screens use one interface, `WaypointApi` (`packages/core/src/contract.ts`), implemented by `apps/web/src/lib/api/http.ts`. Waypoint People's types are in `packages/core/src/people.ts`, and the dispatcher's network records types are in `packages/core/src/records.ts`.
 
@@ -74,18 +74,17 @@ Used by the dispatch console's **Network records** screens in the operations app
 5. A heartbeat sync every 20 s gives the dispatcher "last seen". In known hill-country dead zones, alerts escalate only after the usual gap.
 6. POD photos wait in IndexedDB (`photos`) and upload before the events that list them. Each sync also carries the phone's latest location (when the driver shares it), its offline/online changes (`netlog`), and a check: the ids it marks as synced for the current plan. Ids the database lacks come back as `missing` and are queued again.
 
-## Datathon hooks
+## Prediction service
 
 The trained models run in a separate Python service, `apps/models`. It is a placeholder until the model files are added to `apps/models/artifacts/` (see the README there). The API calls it when `MODEL_URL` is set, at start-up and after `closeOrdersAndPlan`, `replan`, `moveOrder` and `publishPlan`. It serves the answers in `reference.predictions` (`packages/core/src/predictions.ts`). If the service is unset, unreachable, or answers 503 for a task (no model file yet), that task keeps its baseline.
 
 | Model output | Where it plugs in | Baseline without the model |
 |---|---|---|
-| Task 1 `pred_service_min` | `net.serviceMin` → `evaluateTrip` stop leave times → every ETA: planner, loader, driver run and proof-of-delivery time, store arrival | `service_allowance.csv` |
-| Task 1 `pred_late_prob` | `net.lateProb` → `StopEta.lateRisk` → late-risk badges and alerts on dispatcher Live tracking | ETA vs window close (0 until 40 min before it closes, rising to 0.95) |
-| Task 2A `pred_total_volume_m3`, `pred_chilled_volume_m3` | Forecast rows of `weeklyVolume` → Capacity outlook and `GET /api/forecast` | 6-week mean × operating days × festival uplift |
-| Task 2B policy | `autoPlan` priority and pools | same rules; the notebook and the app share the policy |
+| Service time, `pred_service_min` | `net.serviceMin` → `evaluateTrip` stop leave times → every ETA: planner, loader, driver run and proof-of-delivery time, store arrival | `service_allowance.csv` |
+| Late risk, `pred_late_prob` | `net.lateProb` → `StopEta.lateRisk` → late-risk badges and alerts on dispatcher Live tracking | ETA vs window close (0 until 40 min before it closes, rising to 0.95) |
+| Demand forecast, `pred_total_volume_m3` and `pred_chilled_volume_m3` | Forecast rows of `weeklyVolume` → Capacity outlook and `GET /api/forecast` | 6-week mean × operating days × festival uplift |
 
-Trip **budget** minutes (270 Fresh, 480 Style and Tech) always use the service allowance, as the brief defines them. The Task 1 prediction moves ETAs, and so whether a stop is inside its window.
+Trip **budget** minutes (270 Fresh, 480 Style and Tech) always use the service allowance, as the operating rules define them. The service-time prediction moves ETAs, and so whether a stop is inside its window.
 
 **API (dispatchers):**
 
@@ -95,12 +94,12 @@ Trip **budget** minutes (270 Fresh, 480 Style and Tech) always use the service a
 | POST | `/api/models/refresh` | Asks the model service again now, e.g. after adding a model file |
 | GET | `/api/forecast?depot&weeks` | `{ source, model, rows: [{ depot, brand, week, pred_total_volume_m3, pred_chilled_volume_m3 }] }` |
 
-**Model service contract** (`apps/models/server.py`). Request rows use the Datathon test-file columns, so the notebook's preprocessing runs unchanged:
+**Model service contract** (`apps/models/server.py`). Request rows use the same columns the models were trained on, so their preprocessing runs unchanged:
 
 | Endpoint | Request `{ rows }` | Response `{ model, predictions }` |
 |---|---|---|
-| `POST /predict/task1` | One row per planned stop: the `task1_test_inputs.csv` columns plus the stop's `route_legs_test.csv` leg (`from_point`, `distance_km`, `planned_depart_time`, `planned_travel_duration_min`, `monsoon`, `dow`) | `[{ delivery_id, pred_service_min, pred_late_prob }]` |
-| `POST /forecast/task2a` | `task2a_test_inputs.csv` columns: `row_id` (`depot\|brand\|week`), `depot`, `brand`, `iso_year`, `iso_week` | `[{ row_id, pred_total_volume_m3, pred_chilled_volume_m3 }]` |
+| `POST /predict/task1` | One row per planned stop: the order and outlet fields the model was trained on, plus the stop's route leg (`from_point`, `distance_km`, `planned_depart_time`, `planned_travel_duration_min`, `monsoon`, `dow`) | `[{ delivery_id, pred_service_min, pred_late_prob }]` |
+| `POST /forecast/task2a` | One row per forecast cell: `row_id` (`depot\|brand\|week`), `depot`, `brand`, `iso_year`, `iso_week` | `[{ row_id, pred_total_volume_m3, pred_chilled_volume_m3 }]` |
 | `GET /health` | | `{ ok, model, loaded: { task1, task2a } }` |
 
 A task without its model file answers **503**, and the API keeps its baseline for that task.
@@ -122,4 +121,4 @@ audit        audit_log (who, role, action, entity, summary, detail) for every wr
 
 Foreign keys tie operations to master data (for example, an order to its branch, a trip to its vehicle, a stop record to its order), so a record can't point at something that doesn't exist.
 
-**Outlet coordinates.** The shared datasets have no outlet locations. The seed places each branch at the centre of its display neighbourhood (`packages/core/src/domain/geo.ts`, approximate) and stores it in `outlets.lat` / `outlets.lng`. Dispatchers can correct a pin in the branch editor, and the driver map uses the stored position. The map uses OpenStreetMap's public tiles, which suit a demo; production traffic needs a hosted tile service.
+**Outlet coordinates.** The source data has no outlet locations. The seed places each branch at the centre of its display neighbourhood (`packages/core/src/domain/geo.ts`, approximate) and stores it in `outlets.lat` / `outlets.lng`. Dispatchers can correct a pin in the branch editor, and the driver map uses the stored position. The map uses OpenStreetMap's public tiles, which suit a demo; production traffic needs a hosted tile service.

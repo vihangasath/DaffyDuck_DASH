@@ -1,12 +1,12 @@
 # Demo story: one delivery day across four roles
 
-The cross-role loop is DASH's main differentiator, so we show it before judges go looking: **the dispatcher publishes a plan, the loader flags a shortfall, the driver completes a stop, and the dispatcher re-plans while the driver is offline.** Each change shows up live in the other tabs.
+The cross-role loop is DASH's main differentiator, so the demo leads with it: **the dispatcher publishes a plan, the loader flags a shortfall, the driver completes a stop, and the dispatcher re-plans while the driver is offline.** Each change shows up live in the other tabs.
 
 The recorded demo video is at https://youtu.be/NtV_pmNhU5s. `e2e/walkthrough.spec.ts` runs this story end to end. If `npm run e2e` passes, the clicks below work on the seed you're using.
 
 ## Before you go on (5 min)
 
-1. Run the stack the judges will see (`docker compose up --build` with the shared CSVs in `data/`), or `npm run dev`. The deployed system (https://daffyduck-dash.onrender.com) runs the synthetic seed, so figures marked *(shared dataset)* won't match there; open it a minute early, since free services sleep when idle.
+1. Run the stack (`docker compose up --build` or `npm run dev`), or use the deployed system at https://daffyduck-dash.onrender.com. Open the deployed one a minute early, since free services sleep when idle.
 2. `npm run e2e`. It resets the demo day before it runs, so it is also the rehearsal.
 3. **Reset again by hand:** dispatcher → **Network records → Demo day → Reset the demo day**. The e2e run leaves the day half-done.
 4. Open four windows side by side, each signed in (password `waypoint`):
@@ -40,9 +40,9 @@ The recorded demo video is at https://youtu.be/NtV_pmNhU5s. `e2e/walkthrough.spe
 
 Close on HR (Waypoint People, :3001, `admin`) only if there's time.
 
-## If something goes wrong on stage
+## If something goes wrong during a live demo
 
 - **A screen looks stale:** each tab updates itself from server events. Reload the tab; the session survives.
 - **The driver shows the wrong vehicle or no run:** VEH011 must be assigned to Ruwan. Check **Network records → Vehicles**.
-- **The venue Wi-Fi is bad:** that's the point of the driver app. Keep going; the outbox catches up. For the rest, run everything from `localhost`.
+- **The Wi-Fi is bad:** that's the point of the driver app. Keep going; the outbox catches up. For the rest, run everything from `localhost`.
 - **Out of order:** **Network records → Demo day → Reset** starts the day again and keeps staff and accounts.
