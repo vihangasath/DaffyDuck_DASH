@@ -8,6 +8,11 @@ const nextConfig: NextConfig = {
   output: "standalone",
   // Trace from the monorepo root so the standalone server includes packages/core and packages/ui.
   outputFileTracingRoot: resolve(process.cwd(), "../.."),
+  experimental: {
+    // The proxy gives up after 30 s by default, but an API on a sleeping host (Render's free plan)
+    // takes up to about a minute and a half to wake. Wait for it rather than failing the sign-in.
+    proxyTimeout: 120_000,
+  },
   async rewrites() {
     return [{ source: "/api/:path*", destination: `${API_URL}/api/:path*` }];
   },

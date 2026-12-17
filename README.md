@@ -36,7 +36,7 @@ Every branch's manager, a Kandy loader and a Kandy driver also have logins; see 
 > **Render Free Plan Spin-Down & Sign-in Notice:**
 > The deployed web apps and backend API run on Render's free tier, which spins down services after 15 minutes of inactivity. When visiting the site after an idle period, the backend API can take **50–90 seconds** to wake up.
 >
-> If you submit credentials while the backend API container is still waking up, the proxy request will time out and display **"Sign-in failed. Please try again."**. If you see this, wait 30–60 seconds for the backend service to finish booting and click sign-in again.
+> If you sign in while the API is still waking up, the sign-in screen says **"The DASH server is waking up"** and keeps trying by itself for up to two minutes, then signs you in. Keep the page open.
 >
 > Also remember that access is role-separated:
 > - **Waypoint People (HR)**: `admin` only (operational logins are rejected here).
@@ -108,7 +108,8 @@ npm install && npm run dev
 [`render.yaml`](render.yaml) is a Render Blueprint: in the Render dashboard choose **New → Blueprint** and pick this repository. It creates Postgres 17, the API and both apps from `main`, built in Render's cloud.
 
 - **Seed:** the build has no `data/`, so it boots on the synthetic fixture.
-- **Free plan & cold starts:** services sleep after about 15 minutes idle. The frontend apps can wake up before the separate backend API has finished booting. If you attempt to log in during this wake-up window, the request proxy will time out with *"Sign-in failed. Please try again."*. Allow about 50–90 seconds for the API container to finish spinning up and retry.
+- **Free plan & cold starts:** services sleep after about 15 minutes idle. Opening a sign-in page wakes the API, and sign-in keeps retrying for up to two minutes, telling the user the server is waking up. The `/api` proxy waits up to 120 s (`experimental.proxyTimeout`), and the API opens its port at once and answers `503 starting` until the database is ready.
+- **Free database expires:** Render deletes a free Postgres database 30 days after it is created. The API then logs *"Could not reach Postgres at … a free Postgres database expires 30 days after it is created"* and exits, and sign-in reports it can't reach the server. Recreate the database (in the Blueprint, **Manual sync** recreates `daffyduck-dash-db` and relinks `DATABASE_URL`), or point `DATABASE_URL` at another Postgres server, then redeploy the API. It seeds the new database on first start.
 - **URLs:** the apps reach the API at `https://daffyduck-dash-api.onrender.com`, fixed at build time. If Render assigns different URLs (e.g. if names are already claimed on a new personal deployment), correct `API_URL` on `daffyduck-dash` and `daffyduck-people` and `ADMIN_URL` on `daffyduck-dash-api` in the dashboard, then redeploy them with a cleared build cache.
 
 ### Configuration

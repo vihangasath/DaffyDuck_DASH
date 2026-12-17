@@ -4,7 +4,7 @@ import { useEffect, useState, useSyncExternalStore } from "react";
 import { ArrowRight, Eye, EyeOff, ShieldCheck } from "lucide-react";
 import { Button, cx } from "@/components/ui";
 import { DashLogo as Logo } from "@/components/logo";
-import { HOME, signIn, useSession } from "@/lib/session";
+import { HOME, signIn, useSession, wakeServer } from "@/lib/session";
 
 // The loop, drawn as the delivery route connecting operations at poster scale. Coordinates are in the SVG viewBox.
 const ROUTE = "M 40 40 H 470 A 50 50 0 0 1 470 140 H 90 A 50 50 0 0 0 90 240 H 520";
@@ -80,16 +80,22 @@ export default function SignIn() {
   const [show, setShow] = useState(false);
   const [error, setError] = useState<{ text: string; adminUrl?: string } | null>(null);
   const [busy, setBusy] = useState(false);
+  const [waking, setWaking] = useState(false);
 
   useEffect(() => {
     if (ready && session) router.replace(HOME[session.role]);
   }, [ready, session, router]);
 
+  // A sleeping API (free hosting plan) wakes while the user types, not after they press Sign in.
+  useEffect(wakeServer, []);
+
   const submit = async () => {
     if (!username.trim() || !password) return setError({ text: "Enter the username and password HR gave you." });
     setBusy(true);
-    const r = await signIn(username.trim(), password);
+    setError(null);
+    const r = await signIn(username.trim(), password, () => setWaking(true));
     setBusy(false);
+    setWaking(false);
     if (!r.ok) return setError({ text: r.error, adminUrl: r.adminUrl });
     router.push(HOME[r.user.role]);
   };
@@ -198,6 +204,11 @@ export default function SignIn() {
                 </button>
               </span>
             </label>
+            {waking && !error && (
+              <p role="status" className="rounded-xl bg-subtle px-4 py-3.5 text-sm font-medium text-ink-2">
+                The DASH server is waking up. This can take up to a minute; keep this page open and you’ll be signed in.
+              </p>
+            )}
             {error && (
               <p id="signin-error" role="alert" className="rounded-xl bg-danger-soft px-4 py-3.5 text-sm font-medium text-danger">
                 {error.text}
